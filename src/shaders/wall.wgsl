@@ -10,7 +10,6 @@ struct U {
     idle: vec4f,              // x: độ hiện của vệt sáng tự trôi (khi không dùng chuột)
     opts: vec4f,              // tuỳ chọn chuột: kiểu (0 tắt, 1 đơn giản, 2 ánh kim), thời gian vệt, cỡ, cờ bit
     clicks: array<vec4f, 6>,  // x, y, thời điểm, có dữ liệu
-    trail: array<vec4f, 32>,  // vệt chuột: x, y, thời điểm, có dữ liệu
     sparks: array<vec4f, 8>,  // tia loé khi gõ phím: x, y (pixel ảnh nền), thời điểm, có dữ liệu
 };
 @group(0) @binding(0) var<uniform> u: U;
@@ -20,7 +19,6 @@ struct U {
 const IMG: vec2f = vec2f(1282.0, 718.0);   // kích thước ảnh nền
 // Tuỳ chọn chuột (từ menu khay).
 fn mouse_style() -> u32 { return u32(u.opts.x + 0.5); }
-fn trail_life() -> f32 { return u.opts.y; }
 fn trail_size() -> f32 { return u.opts.z; }
 fn flag(bit: u32) -> bool { return (u32(u.opts.w + 0.5) & bit) != 0u; }  // 1 click, 2 lệch nền, 4 chữ ASCII
 
@@ -94,45 +92,14 @@ fn heat_at(pos0: vec2f) -> vec3f {
     var aged = 0.0;
     var mh = 0.0;
 
-    // Vệt chuột: nối các điểm liên tiếp thành một dải liền (như sao chổi),
-    // đầu mảnh và nóng, đuôi phình to, nguội dần và ngả đỏ hồng.
     let style = mouse_style();
-    let life = trail_life();
     let fancy = style == 2u;
-    var tm = 0.0;
-    var tk = 0.0;
-    for (var i = 0u; i < 32u; i++) {
-        if (style == 0u) { break; }
-        let a = u.trail[i];
-        let age_a = t - a.z;
-        if (a.w <= 0.0 || age_a < 0.0 || age_a > life) { continue; }
-        let b = u.trail[(i + 31u) % 32u];
-        var pb = a.xy;
-        var age_b = age_a;
-        let gap = a.z - b.z;
-        if (b.w > 0.0 && gap > 0.0 && gap < 0.2) { pb = b.xy; age_b = t - b.z; }
-        let pa = pos - a.xy;
-        let ba = pb - a.xy;
-        let f = clamp(dot(pa, ba) / max(dot(ba, ba), 0.001), 0.0, 1.0);
-        let d = length(pa - ba * f);
-        let k = clamp(mix(age_a, age_b, f) / life, 0.0, 1.0);
-        // Ánh kim: đuôi phình to hơn; đơn giản: dải mảnh đều.
-        let r = select(48.0 * (0.8 + k * 0.5), 62.0 * (0.7 + k * 1.1), fancy) * s * trail_size();
-        if (d > r * 3.0) { continue; }
-        let w = exp(-d * d / (r * r)) * pow(1.0 - k, 1.15);
-        if (w > tm) { tm = w; tk = k; }
-    }
-    let tw = tm * select(0.8, 0.95, fancy);
-    h += tw;
-    mh += tw;
-    // Ánh kim: phần cũ của vệt ngả cam - đỏ - hồng.
-    if (fancy) { aged += tw * (tk * 1.15 + 0.1); }
 
     // Ngay dưới con trỏ: lõi nóng nhất.
     let cur = blob(pos, u.mouse.xy, vec2f(72.0, 56.0) * trail_size()) * u.mouse.z * select(1.0, 0.0, style == 0u) * (0.75 + u.bass * 0.25);
     h += cur;
     mh += cur;
-    aged += cur * 0.05;
+    aged += cur * select(0.05, 0.3, fancy);
 
     // Khi không dùng chuột: một vệt sáng giữa khung (chỗ mặt người nếu ảnh nền là chân dung) và một vệt ở góc dưới trái, trôi rất chậm.
     // Gõ phím càng nhanh (u.idle.y) vệt sáng càng rực.

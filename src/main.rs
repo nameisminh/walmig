@@ -24,7 +24,6 @@ use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{Window, WindowId};
 
 const CLICKS: usize = 6;
-const TRAIL: usize = 32;
 const SPARKS: usize = 8;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -47,7 +46,6 @@ struct Uniforms {
     idle: [f32; 4],             // x: độ hiện vệt sáng tự trôi, y: độ hăng gõ phím, z: nhịp đổi chữ, w: nhịp gợn sóng
     opts: [f32; 4],             // tuỳ chọn chuột: kiểu, thời gian vệt, cỡ, cờ bit
     clicks: [[f32; 4]; CLICKS], // x, y, thời điểm, có dữ liệu
-    trail: [[f32; 4]; TRAIL],   // vệt chuột: x, y, thời điểm, có dữ liệu
     sparks: [[f32; 4]; SPARKS], // tia loé khi gõ phím: x, y (pixel ảnh nền), thời điểm, có dữ liệu
 }
 
@@ -105,9 +103,6 @@ struct MouseFx {
     was_down: bool,
     clicks: [[f32; 4]; CLICKS],
     next: usize,
-    trail: [[f32; 4]; TRAIL],
-    trail_next: usize,
-    last_trail: f32,
     started: bool,
     last_move: Option<Instant>,
 }
@@ -128,15 +123,6 @@ impl MouseFx {
         let moved = dx.abs() + dy.abs() > 0.5;
         if moved && m.on_desktop {
             self.last_move = Some(Instant::now());
-        }
-
-        // Ghi vệt khi đang rê trên desktop; 32 điểm trải đều trên cả thời gian sống của vệt
-        // (shader nối các điểm thành dải liền).
-        let every = (opt.trail_life() / 30.0).clamp(0.025, 0.08);
-        if m.on_desktop && moved && time - self.last_trail > every {
-            self.trail[self.trail_next] = [self.x, self.y, time, 1.0];
-            self.trail_next = (self.trail_next + 1) % TRAIL;
-            self.last_trail = time;
         }
 
         // Vầng sáng dưới con trỏ: hiện khi chuột ở trên desktop.
@@ -286,7 +272,6 @@ struct Tray {
     auto_update: CheckMenuItem,
     // Tương tác chuột: ba nhóm chọn một (kiểu / độ dài / cỡ) và ba công tắc.
     style: Vec<CheckMenuItem>,
-    length: Vec<CheckMenuItem>,
     size: Vec<CheckMenuItem>,
     ascii: CheckMenuItem,
     click: CheckMenuItem,
@@ -406,7 +391,6 @@ impl App {
             idle: [self.mouse.idle, self.keys.energy, self.keys.glyph_phase, self.keys.ripple_phase],
             opts: self.opt.uniform(),
             clicks: self.mouse.clicks,
-            trail: self.mouse.trail,
             sparks: self.keys.sparks,
         };
 
@@ -483,8 +467,6 @@ impl App {
                 }
             } else if let Some(i) = pick(&tray.style, &ev.id) {
                 self.opt.style = i;
-            } else if let Some(i) = pick(&tray.length, &ev.id) {
-                self.opt.length = i;
             } else if let Some(i) = pick(&tray.size, &ev.id) {
                 self.opt.size = i;
             } else if ev.id == tray.ascii.id() {
@@ -656,7 +638,6 @@ fn build_tray(opt: &Settings) -> Tray {
         names.iter().enumerate().map(|(i, n)| CheckMenuItem::new(*n, true, i as u8 == cur, None)).collect()
     };
     let style = group(&settings::STYLE_NAMES, opt.style);
-    let length = group(&settings::LENGTH_NAMES, opt.length);
     let size = group(&settings::SIZE_NAMES, opt.size);
     let ascii = CheckMenuItem::new("Hiện chữ ASCII trên vệt", true, opt.ascii, None);
     let click = CheckMenuItem::new("Nhịp sáng khi bấm chuột", true, opt.click, None);
@@ -671,7 +652,6 @@ fn build_tray(opt: &Settings) -> Tray {
     };
     let mouse_menu = Submenu::new("Tương tác chuột", true);
     mouse_menu.append(&sub("Kiểu vệt", &style)).unwrap();
-    mouse_menu.append(&sub("Độ dài vệt", &length)).unwrap();
     mouse_menu.append(&sub("Cỡ vệt", &size)).unwrap();
     mouse_menu.append(&PredefinedMenuItem::separator()).unwrap();
     mouse_menu.append(&ascii).unwrap();
@@ -716,7 +696,6 @@ fn build_tray(opt: &Settings) -> Tray {
         check_update,
         auto_update,
         style,
-        length,
         size,
         ascii,
         click,
@@ -752,7 +731,6 @@ fn main() {
                 let n = v.parse::<u8>().unwrap_or(0).min(2);
                 match k {
                     "style" => opt.style = n,
-                    "length" => opt.length = n,
                     "size" => opt.size = n,
                     "ascii" => opt.ascii = n == 1,
                     "click" => opt.click = n == 1,
@@ -810,14 +788,8 @@ pub fn snapshot(out: &str, mode: &str, opt: &Settings, photo: &image::RgbaImage)
         let renderer = Renderer::new(&device, &queue, format, photo);
 
         let time = 20.0;
-        let mut trail = [[0.0f32; 4]; TRAIL];
         let mut clicks = [[0.0f32; 4]; CLICKS];
         if with_mouse {
-            // Kéo chuột từ trái sang phải theo đường cong, đầu vệt ở (1250, 480).
-            for (i, t) in trail.iter_mut().enumerate() {
-                let k = i as f32 / (TRAIL - 1) as f32;
-                *t = [450.0 + k * 800.0, 650.0 - (k * 3.0).sin() * 170.0, time - 1.6 + k * 1.6, 1.0];
-            }
             clicks[0] = [1450.0, 800.0, time - 0.35, 1.0];
         }
         // Đang gõ nhanh: vài tia loé ở các tuổi khác nhau quanh mặt.
@@ -838,7 +810,6 @@ pub fn snapshot(out: &str, mode: &str, opt: &Settings, photo: &image::RgbaImage)
             idle: [if with_mouse && opt.style != 0 { 0.25 } else { 1.0 }, keys.energy, time * 0.45, time * 2.2],
             opts: opt.uniform(),
             clicks,
-            trail,
             sparks: keys.sparks,
         };
 

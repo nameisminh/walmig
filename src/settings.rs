@@ -6,8 +6,6 @@ use std::path::PathBuf;
 pub struct Settings {
     /// Kiểu vệt chuột: 0 = tắt, 1 = đơn giản (một tông xanh), 2 = ánh kim (nhiều màu).
     pub style: u8,
-    /// Độ dài vệt: 0 = ngắn, 1 = vừa, 2 = dài.
-    pub length: u8,
     /// Cỡ vệt: 0 = nhỏ, 1 = vừa, 2 = to.
     pub size: u8,
     /// Hiện chữ ASCII trên vệt chuột.
@@ -26,19 +24,14 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { style: 1, length: 1, size: 1, ascii: true, click: true, parallax: true, game_pause: true, keys: true, auto_update: true }
+        Self { style: 1, size: 1, ascii: true, click: true, parallax: true, game_pause: true, keys: true, auto_update: true }
     }
 }
 
 pub const STYLE_NAMES: [&str; 3] = ["Tắt", "Đơn giản (một tông xanh)", "Ánh kim (nhiều màu)"];
-pub const LENGTH_NAMES: [&str; 3] = ["Ngắn", "Vừa", "Dài"];
 pub const SIZE_NAMES: [&str; 3] = ["Nhỏ", "Vừa", "To"];
 
 impl Settings {
-    /// Thời gian vệt chuột tồn tại (giây).
-    pub fn trail_life(&self) -> f32 {
-        [0.7, 1.3, 2.4][self.length.min(2) as usize]
-    }
     /// Hệ số cỡ vệt.
     pub fn trail_size(&self) -> f32 {
         [0.7, 1.0, 1.4][self.size.min(2) as usize]
@@ -46,7 +39,7 @@ impl Settings {
     /// Gói gọn cho shader: (kiểu, thời gian vệt, cỡ, cờ bit: 1 click, 2 lệch nền, 4 chữ ASCII).
     pub fn uniform(&self) -> [f32; 4] {
         let flags = (self.click as u32) | (self.parallax as u32) << 1 | (self.ascii as u32) << 2;
-        [self.style as f32, self.trail_life(), self.trail_size(), flags as f32]
+        [self.style as f32, 0.0, self.trail_size(), flags as f32]
     }
 
     fn path() -> Option<PathBuf> {
@@ -72,7 +65,6 @@ impl Settings {
             let on = v == "1" || v.eq_ignore_ascii_case("true");
             match k {
                 "style" => s.style = num.unwrap_or(s.style),
-                "length" => s.length = num.unwrap_or(s.length),
                 "size" => s.size = num.unwrap_or(s.size),
                 "ascii" => s.ascii = on,
                 "click" => s.click = on,
@@ -93,8 +85,8 @@ impl Settings {
         }
         let b = |v: bool| v as u8;
         let text = format!(
-            "style={}\nlength={}\nsize={}\nascii={}\nclick={}\nparallax={}\ngame_pause={}\nkeys={}\nauto_update={}\n",
-            self.style, self.length, self.size, b(self.ascii), b(self.click), b(self.parallax), b(self.game_pause), b(self.keys), b(self.auto_update)
+            "style={}\nsize={}\nascii={}\nclick={}\nparallax={}\ngame_pause={}\nkeys={}\nauto_update={}\n",
+            self.style, self.size, b(self.ascii), b(self.click), b(self.parallax), b(self.game_pause), b(self.keys), b(self.auto_update)
         );
         let _ = std::fs::write(p, text);
     }
