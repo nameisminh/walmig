@@ -123,88 +123,6 @@ pub fn primary_in_virtual() -> [f32; 4] {
     }
 }
 
-/// Trạng thái chuột so với hình nền.
-pub struct Mouse {
-    /// Vị trí tính bằng pixel trong màn hình ảo (cùng hệ toạ độ với cửa sổ hình nền).
-    pub x: f32,
-    pub y: f32,
-    /// Chuột đang nằm trên desktop (không bị cửa sổ khác che).
-    pub on_desktop: bool,
-    /// Chuột nằm thẳng trên desktop (không qua widget nổi nào): chỉ khi đó click mới tạo nhịp sáng.
-    pub on_desktop_direct: bool,
-    /// Nút trái đang được giữ.
-    pub left_down: bool,
-}
-
-pub fn mouse() -> Mouse {
-    use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-    unsafe {
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let under = WindowFromPoint(pt);
-        let direct = is_desktop(under);
-        // Chuột nằm trên widget nổi (mèo gõ phím, Dynamic Island, popup bộ gõ...) mà phía sau là desktop:
-        // vẫn tính là trên desktop để vệt sáng không tắt khi lướt qua.
-        let on_desktop = direct || desktop_behind_overlay(under, pt);
-        let (vx, vy, _, _) = virtual_screen();
-        Mouse {
-            x: (pt.x - vx) as f32,
-            y: (pt.y - vy) as f32,
-            on_desktop,
-            on_desktop_direct: direct,
-            left_down: (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0,
-        }
-    }
-}
-
-fn is_desktop(h: HWND) -> bool {
-    !h.is_invalid() && ["SysListView32", "SHELLDLL_DefView", "Progman", "WorkerW"].iter().any(|c| class_is(h, c))
-}
-
-/// Cửa sổ nổi kiểu widget: luôn nằm trên cùng và là cửa sổ phụ / không lấy focus / trong suốt.
-/// Thanh tác vụ cũng nằm trên cùng nhưng không tính (phía sau nó không thấy hình nền).
-fn is_overlay(h: HWND) -> bool {
-    if class_is(h, "Shell_TrayWnd") || class_is(h, "Shell_SecondaryTrayWnd") {
-        return false;
-    }
-    let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
-    ex & WS_EX_TOPMOST.0 != 0 && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_LAYERED.0) != 0
-}
-
-fn is_cloaked(h: HWND) -> bool {
-    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
-    let mut v = 0u32;
-    unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut u32 as *mut _, 4) }.is_ok() && v != 0
-}
-
-/// Nhìn xuyên qua các widget nổi tại điểm `pt`: cửa sổ thật đầu tiên phía sau có phải desktop không?
-fn desktop_behind_overlay(under: HWND, pt: windows::Win32::Foundation::POINT) -> bool {
-    if under.is_invalid() {
-        return false;
-    }
-    unsafe {
-        let root = GetAncestor(under, GA_ROOT);
-        if !is_overlay(root) {
-            return false;
-        }
-        let mut cur = GetWindow(root, GW_HWNDNEXT);
-        for _ in 0..1024 {
-            let Ok(h) = cur else { return false };
-            let mut r = RECT::default();
-            let hit = IsWindowVisible(h).as_bool()
-                && GetWindowRect(h, &mut r).is_ok()
-                && pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom
-                && !is_cloaked(h);
-            if hit && !is_overlay(h) {
-                return is_desktop(h);
-            }
-            cur = GetWindow(h, GW_HWNDNEXT);
-        }
-        false
-    }
-}
-
 /// Kiểu cửa sổ của lớp hình nền: cửa sổ con, không viền, không bao giờ lấy focus.
 /// Nhờ vậy app khác (Dynamic Island, Mèo Gõ Phím, MingKey...) không bao giờ thấy nó là
 /// "cửa sổ đang dùng phủ kín màn hình" mà tự ẩn / tự tắt.
@@ -236,5 +154,15 @@ pub fn keep_wallpaper_style(hwnd: HWND) {
 pub fn show_no_activate(hwnd: HWND) {
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+}
+
+/// Trả lại cho Windows phần bộ nhớ chỉ dùng lúc khởi động (driver đồ hoạ biên dịch shader, tạo GPU...).
+/// Phần còn dùng mỗi khung hình sẽ tự nạp lại (chỉ vài MB), Task Manager từ ~110 MB còn ~6 MB.
+pub fn trim_memory() {
+    use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let _ = K32EmptyWorkingSet(GetCurrentProcess());
     }
 }

@@ -1,6 +1,6 @@
 # walmig
 
-Hình nền động cho Windows kiểu **ảnh nhiệt**: vệt sáng ánh kim chạy theo chuột, phủ các dải chữ ASCII `· : + * = 2`, loé lên khi gõ phím và nhún theo nhạc. Chạy trên card đồ hoạ (wgpu / DX12), theo đúng tần số quét của màn hình, tốn khoảng 1–2% CPU.
+Hình nền động cho Windows kiểu **ảnh nhiệt**: quầng sáng dịu tự trôi chậm trên mặt người, phủ các dải chữ ASCII mảnh `· : + * = 2 t /`, nhún theo nhạc. Chạy trên card đồ hoạ (wgpu / DX12) ở 30 khung/giây, tốn dưới 0,5% CPU.
 
 ![walmig](docs/screenshot.png)
 
@@ -18,9 +18,7 @@ Bấm chuột phải vào icon walmig ở khay hệ thống:
 
 | Mục | Làm gì |
 |---|---|
-| **Ảnh nền → Chọn ảnh…** | Dùng ảnh của bạn: walmig tự cắt vừa khung, làm nhoè và chỉnh sang tông xanh đêm. Ảnh gốc không bị đụng tới. |
-| **Tương tác chuột** | Kiểu vệt (Tắt / Đơn giản / Ánh kim), độ dài, cỡ, chữ ASCII trên vệt, nhịp sáng khi bấm, ảnh nền lệch theo chuột |
-| **Phản ứng khi gõ phím** | Mỗi phím bấm làm loé một tia sáng; gõ càng nhanh vệt sáng càng rực. Chỉ đếm số lần nhấn, không ghi lại phím nào, không dùng hook bàn phím. |
+| **Ảnh nền → Chọn ảnh…** | Dùng ảnh của bạn: walmig tự cắt vừa khung, làm nhoè và chỉnh sang tông xanh đêm. Ảnh gốc không bị đụng tới. Ảnh PNG đã xoá nền (ví dụ bằng nút "Xoá nền" của Paint) thì người được đặt lên nền tối trơn, mặt nằm đúng chỗ quầng sáng. |
 | **Tự dừng khi chơi game / toàn màn hình** | Ngừng vẽ khi có app toàn màn hình |
 | **Chạy khi mở máy**, **Kiểm tra cập nhật**, **Tự cập nhật** | |
 
@@ -59,10 +57,10 @@ Script đổi phiên bản, build, đóng gói `walmig-Setup.exe`, gắn tag và
 
 | File | Nội dung |
 |---|---|
-| `src/main.rs` | Vòng lặp chính, menu khay, chuột, gõ phím |
-| `src/shaders/wall.wgsl` | Toàn bộ hiệu ứng: vệt sáng, màu ánh kim, dải chữ ASCII |
+| `src/main.rs` | Vòng lặp chính, menu khay |
+| `src/shaders/wall.wgsl` | Toàn bộ hiệu ứng: quầng sáng, màu nhiệt, dải chữ ASCII |
 | `src/desktop.rs` | Gắn cửa sổ vào lớp hình nền (sau icon desktop), nhận biết app toàn màn hình |
-| `src/background.rs` | Ảnh nền mặc định (vẽ bằng code) và xử lý ảnh tự chọn |
+| `src/background.rs` | Ảnh nền mặc định (`assets/default.jpg`, nhúng sẵn) và xử lý ảnh tự chọn |
 | `src/update.rs`, `src/net.rs` | Tự cập nhật qua GitHub Releases (WinHTTP) |
 | `src/audio.rs` | Nghe tiếng bass từ loa (WASAPI loopback) |
 | `installer/setup.iss` | Bộ cài Inno Setup |

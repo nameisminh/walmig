@@ -13,19 +13,18 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use settings::Settings;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use windows::Win32::Foundation::HWND;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop};
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{Window, WindowId};
 
-const CLICKS: usize = 6;
-const SPARKS: usize = 8;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const FPS: f32 = 30.0;
 
 /// Hộp thông báo của Windows. `ask`: hiện nút Có / Không, trả về true khi bấm Có.
 fn message(text: &str, ask: bool) -> bool {
@@ -41,106 +40,7 @@ struct Uniforms {
     res: [f32; 2],
     time: f32,
     bass: f32,
-    focus: [f32; 4],
-    mouse: [f32; 4],            // x, y (pixel), độ hiện, tốc độ
-    idle: [f32; 4],             // x: độ hiện vệt sáng tự trôi, y: độ hăng gõ phím, z: nhịp đổi chữ, w: nhịp gợn sóng
-    opts: [f32; 4],             // tuỳ chọn chuột: kiểu, thời gian vệt, cỡ, cờ bit
-    clicks: [[f32; 4]; CLICKS], // x, y, thời điểm, có dữ liệu
-    sparks: [[f32; 4]; SPARKS], // tia loé khi gõ phím: x, y (pixel ảnh nền), thời điểm, có dữ liệu
-}
-
-/// Gõ phím: chỉ đếm số lần nhấn (không ghi lại phím nào), làm loé chữ và tăng độ rực.
-#[derive(Default)]
-struct KeyFx {
-    /// 0..1: gõ càng nhanh càng cao, tự nguội dần.
-    energy: f32,
-    sparks: [[f32; 4]; SPARKS],
-    next: usize,
-    rng: u32,
-    /// Pha đổi chữ và pha gợn sóng: chạy nhanh hơn khi đang gõ (cộng dồn để không bị giật).
-    glyph_phase: f32,
-    ripple_phase: f32,
-    /// Phím đang giữ (bỏ qua phím tự lặp khi giữ lâu).
-    down: std::collections::HashSet<u32>,
-}
-
-impl KeyFx {
-    fn rand(&mut self) -> f32 {
-        // xorshift32
-        let mut x = if self.rng == 0 { 0x9E37_79B9 } else { self.rng };
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng = x;
-        (x >> 8) as f32 / (1u32 << 24) as f32
-    }
-
-    fn press(&mut self, time: f32) {
-        self.energy = (self.energy + 0.08).min(1.0);
-        // Loé quanh vệt sáng trên mặt (đa số) hoặc vệt dưới góc trái, toạ độ theo ảnh nền.
-        let (cx, cy, rx, ry) = if self.rand() < 0.75 { (745.0, 300.0, 190.0, 110.0) } else { (560.0, 620.0, 110.0, 110.0) };
-        let a = self.rand() * std::f32::consts::TAU;
-        let r = self.rand().sqrt();
-        self.sparks[self.next] = [cx + a.cos() * r * rx, cy + a.sin() * r * ry, time, 1.0];
-        self.next = (self.next + 1) % SPARKS;
-    }
-
-    fn update(&mut self, dt: f32) {
-        self.energy *= (-dt * 1.2).exp();
-        self.glyph_phase += dt * (0.45 + 2.5 * self.energy);
-        self.ripple_phase += dt * (2.2 + 5.0 * self.energy);
-    }
-}
-
-/// Chuột trên hình nền: vị trí làm mượt, vệt, các cú click.
-#[derive(Default)]
-struct MouseFx {
-    x: f32,
-    y: f32,
-    glow: f32,
-    speed: f32,
-    idle: f32,
-    was_down: bool,
-    clicks: [[f32; 4]; CLICKS],
-    next: usize,
-    started: bool,
-    last_move: Option<Instant>,
-}
-
-impl MouseFx {
-    fn update(&mut self, dt: f32, time: f32, opt: &Settings) {
-        let m = desktop::mouse();
-        if !self.started {
-            (self.x, self.y, self.started) = (m.x, m.y, true);
-        }
-        // Đuổi theo con trỏ một chút cho mềm, không giật.
-        let k = 1.0 - (-dt * 14.0).exp();
-        let (dx, dy) = ((m.x - self.x) * k, (m.y - self.y) * k);
-        self.x += dx;
-        self.y += dy;
-        let v = (dx * dx + dy * dy).sqrt() / dt.max(0.001);
-        self.speed += (v - self.speed) * (1.0 - (-dt * 8.0).exp());
-        let moved = dx.abs() + dy.abs() > 0.5;
-        if moved && m.on_desktop {
-            self.last_move = Some(Instant::now());
-        }
-
-        // Vầng sáng dưới con trỏ: hiện khi chuột ở trên desktop.
-        let target = if m.on_desktop { 1.0 } else { 0.0 };
-        self.glow += (target - self.glow) * (1.0 - (-dt * 4.0).exp());
-
-        // Không đụng chuột một lúc -> vệt sáng tự trôi trên mặt người hiện lên lại.
-        // Tắt vệt chuột thì vệt sáng trên mặt luôn hiện đủ.
-        let resting = opt.style == 0 || self.last_move.is_none_or(|t| t.elapsed().as_secs_f32() > 2.5);
-        let goal = if resting { 1.0 } else { 0.25 };
-        self.idle += (goal - self.idle) * (1.0 - (-dt * 1.2).exp());
-
-        if m.left_down && !self.was_down && m.on_desktop_direct {
-            self.clicks[self.next] = [m.x, m.y, time, 1.0];
-            self.next = (self.next + 1) % CLICKS;
-        }
-        self.was_down = m.left_down;
-    }
+    focus: [f32; 4], // vùng màn hình chính (x, y, w, h) tính bằng pixel
 }
 
 /// Pipeline + bộ đệm + ảnh nền, dùng chung cho cửa sổ hình nền và chế độ chụp thử.
@@ -265,26 +165,10 @@ struct Tray {
     game_pause: CheckMenuItem,
     quit: MenuItem,
     autostart: CheckMenuItem,
-    keys: CheckMenuItem,
     pick_bg: MenuItem,
     default_bg: MenuItem,
     check_update: MenuItem,
     auto_update: CheckMenuItem,
-    // Tương tác chuột: ba nhóm chọn một (kiểu / độ dài / cỡ) và ba công tắc.
-    style: Vec<CheckMenuItem>,
-    size: Vec<CheckMenuItem>,
-    ascii: CheckMenuItem,
-    click: CheckMenuItem,
-    parallax: CheckMenuItem,
-}
-
-/// Nhóm chọn một: bấm mục nào thì chỉ mục đó được tích. Trả về vị trí mục được bấm.
-fn pick(group: &[CheckMenuItem], id: &MenuId) -> Option<u8> {
-    let i = group.iter().position(|it| it.id() == id)?;
-    for (j, it) in group.iter().enumerate() {
-        it.set_checked(j == i);
-    }
-    Some(i as u8)
 }
 
 struct App {
@@ -297,14 +181,13 @@ struct App {
     last_fs_check: Instant,
     paused: bool,
     fullscreen_blocked: bool,
-    mouse: MouseFx,
-    fps: f32,
     /// Cửa sổ hình nền đã gắn vào desktop (để định kỳ giữ đúng kiểu cửa sổ).
     wall_hwnd: Option<HWND>,
     /// Chưa gắn được vào desktop (ví dụ vừa mở máy, Explorer chưa sẵn sàng): thử lại mỗi giây, chưa hiện cửa sổ.
     attach_pending: Option<HWND>,
+    /// Lúc trả lại bộ nhớ chỉ dùng khi khởi động / đổi ảnh (trình biên dịch shader của driver...).
+    trim_at: Option<Instant>,
     opt: Settings,
-    keys: KeyFx,
     /// Bản mới đã ghi lên menu khay (để chỉ làm một lần).
     update_shown: Option<String>,
 }
@@ -321,12 +204,10 @@ impl App {
             last_fs_check: Instant::now(),
             paused: false,
             fullscreen_blocked: false,
-            mouse: MouseFx { idle: 1.0, ..Default::default() },
-            fps: 60.0,
             wall_hwnd: None,
             attach_pending: None,
+            trim_at: None,
             opt: Settings::load(),
-            keys: KeyFx::default(),
             update_shown: None,
         }
     }
@@ -375,8 +256,6 @@ impl App {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         let time = self.start.elapsed().as_secs_f32();
-        self.mouse.update(dt, time, &self.opt);
-        self.keys.update(dt);
 
         let (Some(gpu), Some(window)) = (&mut self.gpu, &self.window) else { return };
         self.last_frame = now;
@@ -387,11 +266,6 @@ impl App {
             time,
             bass: self.audio.bass,
             focus: desktop::primary_in_virtual(),
-            mouse: [self.mouse.x, self.mouse.y, self.mouse.glow, self.mouse.speed],
-            idle: [self.mouse.idle, self.keys.energy, self.keys.glyph_phase, self.keys.ripple_phase],
-            opts: self.opt.uniform(),
-            clicks: self.mouse.clicks,
-            sparks: self.keys.sparks,
         };
 
         let frame = match gpu.surface.get_current_texture() {
@@ -450,6 +324,7 @@ impl App {
                 };
                 if let Some(gpu) = &mut self.gpu {
                     gpu.renderer.set_photo(&gpu.device, &gpu.queue, &photo);
+                    self.trim_at = Some(Instant::now() + Duration::from_secs(5));
                 }
             } else if ev.id == tray.pause.id() {
                 self.paused = tray.pause.is_checked();
@@ -460,21 +335,6 @@ impl App {
                 if !autostart::set(want) {
                     tray.autostart.set_checked(!want);
                 }
-            } else if ev.id == tray.keys.id() {
-                self.opt.keys = tray.keys.is_checked();
-                if !self.opt.keys {
-                    self.keys = KeyFx::default();
-                }
-            } else if let Some(i) = pick(&tray.style, &ev.id) {
-                self.opt.style = i;
-            } else if let Some(i) = pick(&tray.size, &ev.id) {
-                self.opt.size = i;
-            } else if ev.id == tray.ascii.id() {
-                self.opt.ascii = tray.ascii.is_checked();
-            } else if ev.id == tray.click.id() {
-                self.opt.click = tray.click.is_checked();
-            } else if ev.id == tray.parallax.id() {
-                self.opt.parallax = tray.parallax.is_checked();
             }
             if self.opt != before {
                 self.opt.save();
@@ -503,19 +363,16 @@ impl ApplicationHandler for App {
         // Không hiện thành cửa sổ thường phủ kín màn hình nếu chưa gắn được: thử lại sau.
         self.attach_pending = Some(hwnd);
         self.try_attach();
-        // Nhận phím bấm kể cả khi không có focus (Raw Input, chỉ đọc, không chặn phím của app khác).
-        event_loop.listen_device_events(DeviceEvents::Always);
         // Đã bật chạy khi mở máy: cập nhật đường dẫn exe phòng khi file đã đổi chỗ.
         if autostart::is_enabled() {
             autostart::set(true);
         }
         autostart::remove_old();
         update::spawn_auto_check();
-        let hz = window.primary_monitor().and_then(|m| m.refresh_rate_millihertz()).unwrap_or(60_000);
-        self.fps = (hz as f32 / 1000.0).clamp(60.0, 360.0);
 
         self.gpu = Some(pollster::block_on(init_gpu(window.clone(), vw as u32, vh as u32)));
         self.tray = Some(build_tray(&self.opt));
+        self.trim_at = Some(Instant::now() + Duration::from_secs(5));
         self.window = Some(window);
     }
 
@@ -534,28 +391,6 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn device_event(&mut self, _el: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
-        let DeviceEvent::Key(k) = event else { return };
-        if !self.opt.keys || self.paused || self.fullscreen_blocked {
-            return;
-        }
-        // Chỉ cần biết "một phím vừa được nhấn"; mã phím dùng để bỏ qua tự lặp khi giữ phím.
-        let code = match k.physical_key {
-            winit::keyboard::PhysicalKey::Code(c) => c as u32,
-            winit::keyboard::PhysicalKey::Unidentified(_) => u32::MAX,
-        };
-        match k.state {
-            ElementState::Pressed => {
-                if self.keys.down.insert(code) {
-                    self.keys.press(self.start.elapsed().as_secs_f32());
-                }
-            }
-            ElementState::Released => {
-                self.keys.down.remove(&code);
-            }
-        }
-    }
-
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.handle_menu(event_loop);
 
@@ -568,6 +403,10 @@ impl ApplicationHandler for App {
             }
             self.try_attach();
             self.poll_update(event_loop);
+            if self.trim_at.is_some_and(|t| Instant::now() >= t) {
+                self.trim_at = None;
+                desktop::trim_memory();
+            }
         }
 
         let now = Instant::now();
@@ -578,8 +417,8 @@ impl ApplicationHandler for App {
             return;
         }
 
-        // Chạy theo tần số quét của màn hình (60/120/144/165 Hz...), vsync giữ nhịp đều.
-        let step = Duration::from_secs_f32(0.9 / self.fps);
+        // Hình nền trôi chậm nên 30 khung/giây là đủ mượt, đỡ tốn GPU hơn nhiều so với chạy theo tần số quét.
+        let step = Duration::from_secs_f32(0.9 / FPS);
         let next = self.last_frame + step;
         if now >= next {
             if let Some(w) = &self.window {
@@ -626,37 +465,11 @@ fn build_tray(opt: &Settings) -> Tray {
     let game_pause = CheckMenuItem::new("Tự dừng khi chơi game / toàn màn hình", true, opt.game_pause, None);
     let quit = MenuItem::new("Thoát", true, None);
     let autostart = CheckMenuItem::new("Chạy khi mở máy", true, autostart::is_enabled(), None);
-    let keys = CheckMenuItem::new("Phản ứng khi gõ phím", true, opt.keys, None);
     let pick_bg = MenuItem::new("Chọn ảnh…", true, None);
     let default_bg = MenuItem::new("Dùng ảnh mặc định", true, None);
     let check_update = MenuItem::new("Kiểm tra cập nhật", true, None);
     let auto_update = CheckMenuItem::new("Tự cập nhật", true, opt.auto_update, None);
     let version = MenuItem::new(format!("walmig v{VERSION}"), false, None);
-
-    // Menu con "Tương tác chuột".
-    let group = |names: &[&str], cur: u8| -> Vec<CheckMenuItem> {
-        names.iter().enumerate().map(|(i, n)| CheckMenuItem::new(*n, true, i as u8 == cur, None)).collect()
-    };
-    let style = group(&settings::STYLE_NAMES, opt.style);
-    let size = group(&settings::SIZE_NAMES, opt.size);
-    let ascii = CheckMenuItem::new("Hiện chữ ASCII trên vệt", true, opt.ascii, None);
-    let click = CheckMenuItem::new("Nhịp sáng khi bấm chuột", true, opt.click, None);
-    let parallax = CheckMenuItem::new("Ảnh nền lệch theo chuột", true, opt.parallax, None);
-
-    let sub = |title: &str, items: &[CheckMenuItem]| {
-        let s = Submenu::new(title, true);
-        for it in items {
-            s.append(it).unwrap();
-        }
-        s
-    };
-    let mouse_menu = Submenu::new("Tương tác chuột", true);
-    mouse_menu.append(&sub("Kiểu vệt", &style)).unwrap();
-    mouse_menu.append(&sub("Cỡ vệt", &size)).unwrap();
-    mouse_menu.append(&PredefinedMenuItem::separator()).unwrap();
-    mouse_menu.append(&ascii).unwrap();
-    mouse_menu.append(&click).unwrap();
-    mouse_menu.append(&parallax).unwrap();
 
     let bg_menu = Submenu::new("Ảnh nền", true);
     bg_menu.append(&pick_bg).unwrap();
@@ -666,8 +479,6 @@ fn build_tray(opt: &Settings) -> Tray {
     menu.append(&version).unwrap();
     menu.append(&PredefinedMenuItem::separator()).unwrap();
     menu.append(&bg_menu).unwrap();
-    menu.append(&mouse_menu).unwrap();
-    menu.append(&keys).unwrap();
     menu.append(&PredefinedMenuItem::separator()).unwrap();
     menu.append(&pause).unwrap();
     menu.append(&game_pause).unwrap();
@@ -690,16 +501,10 @@ fn build_tray(opt: &Settings) -> Tray {
         game_pause,
         quit,
         autostart,
-        keys,
         pick_bg,
         default_bg,
         check_update,
         auto_update,
-        style,
-        size,
-        ascii,
-        click,
-        parallax,
     }
 }
 
@@ -724,22 +529,8 @@ fn make_icon() -> Icon {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--snap") {
-        // Tuỳ chọn thử: `--snap out.png mouse style=2 size=2 ...` (khoá như trong settings.txt).
-        let mut opt = Settings::default();
-        for a in args.iter().skip(4) {
-            if let Some((k, v)) = a.split_once('=') {
-                let n = v.parse::<u8>().unwrap_or(0).min(2);
-                match k {
-                    "style" => opt.style = n,
-                    "size" => opt.size = n,
-                    "ascii" => opt.ascii = n == 1,
-                    "click" => opt.click = n == 1,
-                    _ => {}
-                }
-            }
-        }
         let photo = if args.iter().any(|a| a == "bg=default") { background::default_photo() } else { background::load() };
-        snapshot(&args[2], args.get(3).map(String::as_str).unwrap_or(""), &opt, &photo);
+        snapshot(&args[2], &photo);
         return;
     }
     // `walmig --set-bg <ảnh>`: đặt ảnh nền (như mục "Chọn ảnh…"), có hiệu lực lần mở sau.
@@ -764,11 +555,8 @@ fn main() {
     desktop::restore_wallpaper();
 }
 
-/// Chế độ kiểm tra: `walmig --snap <file.png> [mouse|keys|idle] [style=.. size=.. bg=default]`
-/// Vẽ một khung hình 1920x1080 ra file ảnh; `mouse` giả lập đang rê chuột, `keys` đang gõ phím.
-pub fn snapshot(out: &str, mode: &str, opt: &Settings, photo: &image::RgbaImage) {
-    let with_mouse = mode == "mouse";
-    let typing = mode == "keys";
+/// Chế độ kiểm tra: `walmig --snap <file.png> [bg=default]`: vẽ một khung hình 1920x1080 ra file ảnh.
+pub fn snapshot(out: &str, photo: &image::RgbaImage) {
     pollster::block_on(async {
         let (w, h) = (1920u32, 1080u32);
         let instance = instance();
@@ -787,31 +575,7 @@ pub fn snapshot(out: &str, mode: &str, opt: &Settings, photo: &image::RgbaImage)
         });
         let renderer = Renderer::new(&device, &queue, format, photo);
 
-        let time = 20.0;
-        let mut clicks = [[0.0f32; 4]; CLICKS];
-        if with_mouse {
-            clicks[0] = [1450.0, 800.0, time - 0.35, 1.0];
-        }
-        // Đang gõ nhanh: vài tia loé ở các tuổi khác nhau quanh mặt.
-        let mut keys = KeyFx { rng: 7, ..Default::default() };
-        if typing {
-            for i in 0..SPARKS {
-                keys.press(time - 0.9 + i as f32 * 0.11);
-            }
-            keys.energy = 0.7;
-        }
-        let (mx, my) = (1250.0, 650.0 - 3f32.sin() * 170.0);
-        let u = Uniforms {
-            res: [w as f32, h as f32],
-            time,
-            bass: 0.3,
-            focus: [0.0, 0.0, w as f32, h as f32],
-            mouse: [mx, my, if with_mouse { 1.0 } else { 0.0 }, 600.0],
-            idle: [if with_mouse && opt.style != 0 { 0.25 } else { 1.0 }, keys.energy, time * 0.45, time * 2.2],
-            opts: opt.uniform(),
-            clicks,
-            sparks: keys.sparks,
-        };
+        let u = Uniforms { res: [w as f32, h as f32], time: std::env::args().find_map(|a| a.strip_prefix("t=").and_then(|v| v.parse().ok())).unwrap_or(20.0), bass: 0.3, focus: [0.0, 0.0, w as f32, h as f32] };
 
         let row = (w * 4).div_ceil(256) * 256;
         let buf = device.create_buffer(&wgpu::BufferDescriptor {

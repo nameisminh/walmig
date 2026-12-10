@@ -2,7 +2,7 @@
 name = "walmig"
 version = "0.1.0"
 edition = "2021"
-description = "Hình nền động kiểu ảnh nhiệt cho Windows: vệt sáng ánh kim theo chuột, chữ ASCII, phản ứng khi gõ phím và theo nhạc"
+description = "Hình nền động kiểu ảnh nhiệt cho Windows: quầng sáng tự trôi, chữ ASCII, nhún theo nhạc"
 repository = "https://github.com/nameisminh/walmig"
 
 [dependencies]
@@ -24,6 +24,8 @@ windows = { version = "0.62", features = [
   "Win32_System_Registry",
   "Win32_Networking_WinHttp",
   "Win32_UI_Controls_Dialogs",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Threading",
 ] }
 
 [profile.release]
