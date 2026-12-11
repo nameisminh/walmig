@@ -1,6 +1,6 @@
 [package]
 name = "walmig"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Hình nền động kiểu ảnh nhiệt cho Windows: quầng sáng tự trôi, chữ ASCII, nhún theo nhạc"
 repository = "https://github.com/nameisminh/walmig"
