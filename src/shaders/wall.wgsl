@@ -166,17 +166,14 @@ fn fs(@builtin(position) fp: vec4f) -> @location(0) vec4f {
         let hc2 = heat_at(cc, t, 0.3);
         let hc = max(hc2.x, hc2.y * 0.9);
         if (hc > 0.08) {
-            // Đợt quét: một vạch dọc chạy từ trái sang phải qua vùng mặt, mỗi đợt ~4.5 giây.
-            let cyc = t / 4.5;
-            let sx = img_to_screen(vec2f(600.0 + fract(cyc) * 300.0, 0.0)).x;
-            let dx = (cc.x - sx) / (cell.x * 5.0);
-            // Phía sau vạch quét chữ vừa khoá (sáng hơn, nguội dần); ngay tại vạch chữ đang xáo trộn.
-            let scan = exp(-dx * dx);
-            let behind = select(0.0, exp(dx * 0.35), dx < 0.0);
-            let burst = select(0.0, 1.0, hash21(id + floor(t * 3.0) * 1.7) > 0.985);
-            let scramble = max(scan, burst);
-            // Mỗi đợt quét chữ đổi sang bộ mới; khi xáo trộn đổi ~20 lần mỗi giây.
-            var slot = floor(cyc) * 2.0 + select(0.0, 1.0, dx < 0.0);
+            // Mỗi ô có nhịp riêng (3–7 giây, lệch pha ngẫu nhiên): xáo trộn ~0.5 giây rồi khoá
+            // thành số mới. Không có vạch quét chạy ngang.
+            let per = 3.0 + 4.0 * hash21(id + 3.3);
+            let ph = t / per + hash21(id + 7.7);
+            let age = fract(ph) * per;                       // giây kể từ lúc ô bắt đầu xáo trộn
+            let scramble = 1.0 - smoothstep(0.35, 0.55, age);
+            let behind = exp(-age * 1.5) * (1.0 - scramble);
+            var slot = floor(ph);
             if (scramble > 0.35) { slot = 100.0 + floor(t * 20.0 + hash21(id) * 5.0); }
             let ink = cell_ink(id, slot, f, cell.x, px);
             let k = smoothstep(0.08, 0.65, hc) * (0.45 + 0.55 * hash21(id + 9.1));
