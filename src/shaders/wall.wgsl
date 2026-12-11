@@ -115,11 +115,10 @@ fn glyph(id: u32, q: vec2f) -> f32 {
     }
 }
 
-// Ký tự ngẫu nhiên của ô trong "lượt" `slot`: phần lớn là số 1 2 7 0, xen = + * :.
+// Ký tự ngẫu nhiên của ô trong "lượt" `slot`: chỉ số 1 2 7 0 (ký hiệu = + : * nhìn như vạch gạch).
 fn cell_ink(id: vec2f, slot: f32, f: vec2f, cw: f32, px: f32) -> f32 {
     let r = hash21(id * 0.73 + slot * 3.7);
-    var g = 5u + u32(fract(r * 7.13) * 4.0);
-    if (r < 0.4) { g = 1u + u32(r * 10.0); }                    // : + = *
+    let g = 5u + u32(fract(r * 7.13) * 4.0);                    // chỉ số 1 2 7 0
     let d = glyph(g, f) * cw;
     let w = px * 0.5;
     return smoothstep(w + 0.8, w - 0.3, d);
