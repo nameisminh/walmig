@@ -58,11 +58,19 @@ fn wander(t: f32, seed: f32) -> f32 {
     return (noise(vec2f(t * 0.11, seed)) * 0.65 + noise(vec2f(t * 0.27, seed + 17.0)) * 0.35) * 2.0 - 1.0;
 }
 
+// Trường liên tục theo pixel, không chia ô: tránh đường nối khi tính độ lệch
+// và độ sáng ở hai phía biên ô. Các hướng và bước sóng khác nhau để mép loang tự nhiên.
+fn flow(p: vec2f) -> f32 {
+    return 0.5 + 0.21 * sin(dot(p, vec2f(2.13, 1.07)))
+               + 0.17 * sin(dot(p, vec2f(-0.87, 2.53)) + 1.7)
+               + 0.12 * sin(dot(p, vec2f(3.41, -1.93)) + 4.1);
+}
+
 // Nhiệt: x = vệt ấm che khoảng 1/3 khuôn mặt (ngang tầm mắt), y = đốm lạnh xanh trắng cạnh đó.
 // Vệt lang thang ngẫu nhiên quanh mặt, mép loang như chất lỏng, nhún theo nhạc.
 fn heat_at(pos0: vec2f, t: f32, bass: f32) -> vec2f {
     let q = screen_to_img(pos0) * 0.008;
-    let wob = vec2f(noise(q + vec2f(t * 0.13, -t * 0.09)), noise(q + vec2f(5.2, 1.3) - t * 0.11)) - 0.5;
+    let wob = vec2f(flow(q + vec2f(t * 0.13, -t * 0.09)), flow(q + vec2f(5.2, 1.3) - t * 0.11)) - 0.5;
     let pos = pos0 + wob * 40.0 * img_scale();
     let pump = 0.9 + bass * 0.3;
     // Chỉ trôi trong vùng mặt (dưới chân tóc, trên cằm), không lên tóc.
@@ -71,7 +79,7 @@ fn heat_at(pos0: vec2f, t: f32, bass: f32) -> vec2f {
     let rcool = face + vec2f(70.0 + 30.0 * wander(t, 5.0), 10.0 + 20.0 * wander(t, 6.0)) * img_scale();
     let h = blob(pos, face, vec2f(85.0, 30.0)) * 1.25 + blob(pos, side, vec2f(60.0, 24.0)) * 0.5;
     let c = blob(pos, rcool, vec2f(45.0, 38.0)) * 0.7;
-    let n = 0.75 + 0.5 * noise(screen_to_img(pos0) * 0.014 + vec2f(t * 0.2, -t * 0.15));
+    let n = 0.75 + 0.5 * flow(screen_to_img(pos0) * 0.014 + vec2f(t * 0.2, -t * 0.15));
     return vec2f(1.0 - exp(-h * n * pump * 1.3), 1.0 - exp(-c * n * pump * 1.1));
 }
 
